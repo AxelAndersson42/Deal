@@ -4,6 +4,7 @@
 export const HAND_LIMIT = 7;
 export const PLAYS_PER_TURN = 3;
 export const SETS_TO_WIN = 3;
+export const MAX_PLAYERS = 5;
 
 // dues[n-1] is what you charge with n stalls. `service` districts can't be decorated.
 export const DISTRICTS = {
@@ -22,12 +23,12 @@ export const COLORS = Object.keys(DISTRICTS);
 export const sizeOf = (color) => DISTRICTS[color].dues.length;
 
 export const ACTIONS = {
-  takeover: { name: 'Takeover',        value: 5, count: 2,  text: 'Take a complete district from your rival, decorations included.' },
+  takeover: { name: 'Takeover',        value: 5, count: 2,  text: 'Take a complete district from another player, decorations included.' },
   shutter:  { name: 'Shutters Down',   value: 4, count: 4,  text: 'Keep this in hand. Cancels a card played against you, even another Shutters Down. Free to use.' },
   pinch:    { name: 'Light Fingers',   value: 3, count: 3,  text: 'Take one stall that is not part of a complete district.' },
   swap:     { name: 'Trade Places',    value: 3, count: 3,  text: 'Swap one of your stalls for one of theirs. Theirs can\'t be from a complete district.' },
-  debt:     { name: 'Old Tab',         value: 3, count: 3,  text: 'Your rival settles an old tab: they pay you 5.' },
-  festival: { name: 'Festival Night',  value: 2, count: 3,  text: 'You are throwing a party. Your rival chips in 2.' },
+  debt:     { name: 'Old Tab',         value: 3, count: 3,  text: 'One player settles an old tab: they pay you 5.' },
+  festival: { name: 'Festival Night',  value: 2, count: 3,  text: 'You are throwing a party. Everyone else chips in 2.' },
   delivery: { name: 'Fresh Delivery',  value: 1, count: 9,  text: 'Draw 2 more cards.' },
   lantern:  { name: 'String Lanterns', value: 3, count: 3,  text: 'Decorate a complete district: +3 dues. Not for Ferry Docks or Well & Wick.' },
   stage:    { name: 'Music Stage',     value: 4, count: 2,  text: 'Add to a district that already has lanterns: +4 dues.' },
@@ -104,16 +105,29 @@ function shuffle(list) {
   return list;
 }
 
-export function newGame(names, first = rnd(2), v = 0) {
+export function newGame(names, first = rnd(names.length), v = 0) {
   const s = {
-    v, turn: first, plays: 0, phase: 'play', pending: null, winner: null, nextSet: 1, log: [],
+    v, turn: first, plays: 0, phase: 'play', pending: null, winner: null, votes: {}, nextSet: 1, log: [],
     deck: shuffle(CARDS.map((c) => c.id)), discard: [],
-    players: names.map((name) => ({ name, hand: [], bank: [], sets: [] })),
+    players: names.map((name) => ({ name, out: false, hand: [], bank: [], sets: [] })),
   };
   s.players.forEach((_, i) => draw(s, i, 5));
   startTurn(s, first);
   return s;
 }
+
+// ---------- questions about the players ----------
+
+export const others = (s, me) => s.players.map((_, i) => i).filter((i) => i !== me && !s.players[i].out);
+const nextPlayer = (s, i) => {
+  do i = (i + 1) % s.players.length; while (s.players[i].out);
+  return i;
+};
+// Three complete districts let the others say that you won. Until all do, play goes on.
+export const canWin = (s, i) => !s.players[i].out && fullCount(s.players[i]) >= SETS_TO_WIN;
+export const votesFor = (s, i) => s.votes[i] ?? [];
+// The part of a played card that player `me` has to answer now.
+export const askOf = (s, me) => s.pending?.asks.find((x) => !x.done && x.waiting === me);
 
 // What player `me` is allowed to see.
 export function viewFor(s, me) {
@@ -147,6 +161,11 @@ function startTurn(s, i) {
   s.turn = i;
   s.plays = 0;
   s.phase = 'play';
+  // Every card has been played and nobody can move: put the banks back into play.
+  if (!s.deck.length && !s.discard.length && s.players.every((p) => !p.hand.length)) {
+    s.deck = shuffle(s.players.flatMap((p) => p.bank.splice(0)));
+    say(s, 'The cards have run out. All banks are shuffled into a new deck.');
+  }
   const n = s.players[i].hand.length ? 2 : 5;
   draw(s, i, n);
   say(s, `${s.players[i].name} starts a turn.`);
@@ -194,42 +213,77 @@ function transfer(s, from, to, ids) {
   }
 }
 
-function checkWin(s) {
-  for (const i of [s.turn, 1 - s.turn]) {
-    if (fullCount(s.players[i]) >= SETS_TO_WIN) {
-      s.winner = i;
-      s.phase = 'over';
-      s.pending = null;
-      say(s, `${s.players[i].name} completes ${SETS_TO_WIN} districts and wins!`);
-      return;
-    }
-  }
+function checkWin(s, before) {
+  s.players.forEach((p, i) => {
+    if (!canWin(s, i)) { delete s.votes[i]; return; }
+    if (before && !canWin(before, i)) say(s, `${p.name} has ${SETS_TO_WIN} complete districts!`);
+    if (s.phase !== 'over' && others(s, i).every((x) => votesFor(s, i).includes(x))) finish(s, i, `Everyone agrees: ${p.name} wins!`);
+  });
+}
+
+function finish(s, winner, text) {
+  s.winner = winner;
+  s.phase = 'over';
+  s.pending = null;
+  say(s, text);
 }
 
 // Returns a new state, or throws an Error with a message for the player.
 export function apply(state, me, a) {
   if (!a || typeof a !== 'object') fail('Unknown move.');
-  if (a.v !== state.v) fail('The table changed. Try that again.');
   const s = structuredClone(state);
   if (s.phase === 'over') fail('The game is over.');
-  if (s.phase === 'respond') respond(s, me, a);
+  if (s.players[me].out) fail('You are no longer in this game.');
+  // Several players can answer or vote at the same time, so those moves don't need the newest version.
+  if (a.t === 'concede') concede(s, me, a);
+  else if (s.phase === 'respond') respond(s, me, a);
   else {
+    if (a.v !== state.v) fail('The table changed. Try that again.');
     if (s.turn !== me) fail("It's not your turn.");
     if (s.phase === 'discard') discardDown(s, me, a);
     else takeTurn(s, me, a);
   }
-  if (s.phase !== 'over') checkWin(s);
+  checkWin(s, state);
+  s.v++;
+  return s;
+}
+
+function concede(s, me, a) {
+  if (!Number.isInteger(a.to) || !others(s, me).includes(a.to) || !canWin(s, a.to)) fail("They don't have three complete districts.");
+  if (votesFor(s, a.to).includes(me)) fail('You already said that.');
+  s.votes[a.to] = [...votesFor(s, a.to), me];
+  say(s, `${s.players[me].name} says ${s.players[a.to].name} has won.`);
+}
+
+// Take a player who left out of the game. Their cards go to the discard pile.
+export function dropPlayer(state, i) {
+  const s = structuredClone(state);
+  const p = s.players[i];
+  if (!p || p.out || s.phase === 'over') return s;
+  s.discard.push(...p.hand, ...p.bank, ...p.sets.flatMap((x) => [...x.cards, ...extras(x)]));
+  Object.assign(p, { out: true, hand: [], bank: [], sets: [] });
+  say(s, `${p.name} is out of the game.`);
+  for (const k of Object.keys(s.votes)) s.votes[k] = s.votes[k].filter((x) => x !== i);
+  const left = others(s, i);
+  if (left.length === 1) finish(s, left[0], `${s.players[left[0]].name} is the last one left.`);
+  else if (s.turn === i) {
+    s.pending = null;
+    startTurn(s, nextPlayer(s, i));
+  } else if (s.pending) {
+    for (const x of s.pending.asks) if (x.target === i) x.done = true;
+    settle(s);
+  }
+  checkWin(s, s);
   s.v++;
   return s;
 }
 
 function takeTurn(s, me, a) {
   const p = s.players[me];
-  const foe = s.players[1 - me];
 
   if (a.t === 'end') {
     if (p.hand.length > HAND_LIMIT) s.phase = 'discard';
-    else startTurn(s, 1 - me);
+    else startTurn(s, nextPlayer(s, me));
     return;
   }
 
@@ -269,12 +323,19 @@ function takeTurn(s, me, a) {
   }
   if (a.t !== 'act') fail('Unknown move.');
 
-  const ask = (kind, data, text) => {
+  const rivals = others(s, me);
+  const ask = (kind, targets, data, text) => {
     s.discard.push(card.id);
-    s.pending = { actor: me, waiting: 1 - me, blocked: false, kind, ...data, text };
+    s.pending = {
+      id: s.v, actor: me, kind, ...data, text,
+      asks: targets.map((target) => ({ target, waiting: target, blocked: false, step: 0, done: false })),
+    };
     s.phase = 'respond';
     say(s, text);
   };
+
+  const chosen = () => (rivals.includes(a.target) ? a.target : fail('Choose a player.'));
+  const ownerOf = (id) => rivals.find((i) => takeable(s.players[i]).includes(id)) ?? fail("You can't take that stall.");
 
   if (card.type === 'dues') {
     if (!card.colors.includes(a.color)) fail("That card doesn't cover that district.");
@@ -287,7 +348,9 @@ function takeTurn(s, me, a) {
       s.discard.push(id);
       amount *= 2;
     }
-    ask('pay', { amount }, `${p.name} collects ${amount} in dues for ${DISTRICTS[a.color].name}${rush.length ? ' at Rush Hour' : ''}.`);
+    const targets = card.any ? [chosen()] : rivals;
+    const whom = targets.length > 1 ? 'everyone' : s.players[targets[0]].name;
+    ask('pay', targets, { amount }, `${p.name} collects ${amount} in dues for ${DISTRICTS[a.color].name} from ${whom}${rush.length ? ' at Rush Hour' : ''}.`);
     return;
   }
 
@@ -297,20 +360,25 @@ function takeTurn(s, me, a) {
       draw(s, me, 2);
       say(s, `${p.name} gets a Fresh Delivery and draws 2.`);
       return;
-    case 'debt':
-      return ask('pay', { amount: 5 }, `${p.name} calls in an Old Tab for 5.`);
+    case 'debt': {
+      const target = chosen();
+      return ask('pay', [target], { amount: 5 }, `${p.name} calls in an Old Tab: ${s.players[target].name} owes 5.`);
+    }
     case 'festival':
-      return ask('pay', { amount: 2 }, `${p.name} throws a Festival Night and asks for 2.`);
-    case 'pinch':
-      if (!takeable(foe).includes(a.theirs)) fail("You can't take that stall.");
-      return ask('pinch', { theirs: a.theirs }, `${p.name} uses Light Fingers to take ${cardLabel(a.theirs)}.`);
-    case 'swap':
-      if (!takeable(foe).includes(a.theirs)) fail("You can't take that stall.");
+      return ask('pay', rivals, { amount: 2 }, `${p.name} throws a Festival Night and asks for 2.`);
+    case 'pinch': {
+      const target = ownerOf(a.theirs);
+      return ask('pinch', [target], { theirs: a.theirs }, `${p.name} uses Light Fingers to take ${cardLabel(a.theirs)} from ${s.players[target].name}.`);
+    }
+    case 'swap': {
+      const target = ownerOf(a.theirs);
       if (!tradeable(p).includes(a.mine)) fail("You can't trade that stall.");
-      return ask('swap', { theirs: a.theirs, mine: a.mine }, `${p.name} trades ${cardLabel(a.mine)} for ${cardLabel(a.theirs)}.`);
+      return ask('swap', [target], { theirs: a.theirs, mine: a.mine }, `${p.name} trades ${cardLabel(a.mine)} for ${cardLabel(a.theirs)} from ${s.players[target].name}.`);
+    }
     case 'takeover': {
-      const set = foe.sets.find((x) => x.id === a.set && isFull(x)) ?? fail('Pick a complete district.');
-      return ask('takeover', { set: set.id }, `${p.name} plays Takeover on ${DISTRICTS[set.color].name}.`);
+      const has = (i) => s.players[i].sets.find((x) => x.id === a.set && isFull(x));
+      const target = rivals.find(has) ?? fail('Pick a complete district.');
+      return ask('takeover', [target], { set: a.set }, `${p.name} plays Takeover on ${s.players[target].name}'s ${DISTRICTS[has(target).color].name}.`);
     }
     case 'lantern':
     case 'stage': {
@@ -327,24 +395,26 @@ function takeTurn(s, me, a) {
 
 function respond(s, me, a) {
   const q = s.pending;
-  if (q.waiting !== me) fail('Waiting for the other player.');
+  const x = askOf(s, me) ?? fail('Waiting for the other players.');
+  if (a.q !== q.id || a.target !== x.target || a.step !== x.step) fail('The table changed. Try that again.');
   const p = s.players[me];
   const actor = s.players[q.actor];
-  const target = s.players[1 - q.actor];
+  const target = s.players[x.target];
 
   if (a.t === 'block') {
     const i = p.hand.findIndex((id) => CARDS[id].kind === 'shutter');
     if (i < 0) fail('You have no Shutters Down.');
     s.discard.push(...p.hand.splice(i, 1));
-    q.blocked = !q.blocked;
-    q.waiting = 1 - me;
+    x.blocked = !x.blocked;
+    x.waiting = me === q.actor ? x.target : q.actor;
+    x.step++;
     say(s, `${p.name} pulls the Shutters Down!`);
     return;
   }
   if (a.t !== 'accept') fail('Respond to the card first.');
 
-  if (q.blocked) {
-    say(s, `${actor.name}'s card is cancelled.`);
+  if (x.blocked) {
+    say(s, `${actor.name}'s card is cancelled for ${target.name}.`);
   } else if (q.kind === 'pay') {
     const ids = Array.isArray(a.cards) ? a.cards : [];
     const all = payable(p);
@@ -362,9 +432,15 @@ function respond(s, me, a) {
     placeStall(s, actor, q.theirs, theirColor);
     placeStall(s, target, q.mine, myColor);
   } else if (q.kind === 'takeover') {
-    const i = target.sets.findIndex((x) => x.id === q.set);
+    const i = target.sets.findIndex((set) => set.id === q.set);
     actor.sets.push(...target.sets.splice(i, 1));
   }
+  x.done = true;
+  settle(s);
+}
+
+function settle(s) {
+  if (!s.pending.asks.every((x) => x.done)) return;
   s.pending = null;
   s.phase = 'play';
 }
@@ -378,5 +454,5 @@ function discardDown(s, me, a) {
   p.hand = p.hand.filter((id) => !ids.includes(id));
   s.discard.push(...ids);
   say(s, `${p.name} discards ${n}.`);
-  startTurn(s, 1 - me);
+  startTurn(s, nextPlayer(s, me));
 }

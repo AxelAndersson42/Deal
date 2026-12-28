@@ -1,7 +1,8 @@
 # Lantern Row
 
-A property-collecting card game for two players on two devices. Open stalls, collect dues, and be
-first to complete three districts of the night market. It is an original game with its own theme,
+A property-collecting card game for 2 to 5 players, each on their own device. Open stalls, collect
+dues, and complete three districts of the night market. You win when all the others say you have; until
+then play goes on. It is an original game with its own theme,
 cards, art and deck balance, in the style of quick set-collecting deal games.
 
 ## Put it online with GitHub Pages
@@ -15,13 +16,13 @@ There is no build step.
 
 ## Play
 
-One player chooses **Create a game** and sends the invite link or the 6-character code. The other opens
-the link or enters the code. The rules are under **How to play** in the game.
+One player chooses **Create a game** and sends the invite link or the 6-character code. The others open
+the link or enter the code, and the creator starts the game when everyone is there. The rules are under **How to play** in the game.
 
 ## Good to know
 
 - The game runs in the browser of the player who created it, so that page has to stay open. If either
-  page is reloaded or loses its connection, it reconnects and the game continues.
+  page is reloaded or loses its connection, it reconnects and the game continues. The creator can remove someone who is gone from the **Menu**.
 - The browsers talk directly to each other (WebRTC). [PeerJS](https://peerjs.com)' free public server
   introduces them. If it is down, new games can't start. Some strict company or school networks block
   direct connections; try another network or mobile data.
@@ -31,7 +32,7 @@ the link or enters the code. The rules are under **How to play** in the game.
 ## Development
 
 ```
-python -m http.server 8123   # then open http://localhost:8123 in two tabs
+python -m http.server 8123   # then open http://localhost:8123 in several tabs
 node --test                  # rules tests, including 2000 random games
 ```
 

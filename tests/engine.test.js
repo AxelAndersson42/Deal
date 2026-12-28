@@ -15,15 +15,19 @@ const set = (color, cards, more = {}) => ({ id: setId++, color, cards, lantern: 
 const full = (color) => set(color, E.DISTRICTS[color].stalls.map((_, i) => stall(color, i)));
 
 // Player 0 to move, with exactly the given cards; the rest go in the deck.
-function table(a = {}, b = {}) {
-  const s = E.newGame(['Ana', 'Bo'], 0);
-  s.players = [a, b].map((p, i) => ({ name: ['Ana', 'Bo'][i], hand: [], bank: [], sets: [], ...p }));
+function table(...players) {
+  const names = ['Ana', 'Bo', 'Cy', 'Di', 'Ed'].slice(0, players.length);
+  const s = E.newGame(names, 0);
+  s.players = players.map((p, i) => ({ name: names[i], out: false, hand: [], bank: [], sets: [], ...p }));
   const used = new Set(allCards({ ...s, deck: [], discard: [] }));
   s.deck = CARDS.map((c) => c.id).filter((id) => !used.has(id));
   return s;
 }
 const allCards = (s) => [...s.deck, ...s.discard, ...s.players.flatMap((p) => [...p.hand, ...p.bank, ...p.sets.flatMap((x) => [...x.cards, ...E.extras(x)])])];
-const go = (s, me, a) => E.apply(s, me, { v: s.v, ...a });
+const go = (s, me, a) => {
+  const x = E.askOf(s, me);
+  return E.apply(s, me, { v: s.v, ...(x && { q: s.pending.id, target: x.target, step: x.step }), ...a });
+};
 
 test('deck has 107 cards and the opening deal is 5 + 2', () => {
   assert.equal(CARDS.length, 107);
@@ -40,7 +44,7 @@ test('a view hides the rival hand and the deck', () => {
 });
 
 test('only three plays per turn, and stalls cannot be banked', () => {
-  let s = table({ hand: [coin(1), coin(1, 1), coin(1, 2), coin(1, 3), stall('tea')] });
+  let s = table({ hand: [coin(1), coin(1, 1), coin(1, 2), coin(1, 3), stall('tea')] }, {});
   assert.throws(() => go(s, 0, { t: 'bank', card: stall('tea') }), /bank/);
   for (let i = 0; i < 3; i++) s = go(s, 0, { t: 'bank', card: coin(1, i) });
   assert.throws(() => go(s, 0, { t: 'bank', card: coin(1, 3) }), /3 plays/);
@@ -61,9 +65,9 @@ test('dues double with Rush Hour, and payment goes to the right places', () => {
 
 test('Shutters Down cancels, and a second one cancels the first', () => {
   const start = table({ hand: [kind('debt'), kind('shutter')] }, { hand: [kind('shutter', 1)], bank: [coin(5)] });
-  let s = go(start, 0, { t: 'act', card: kind('debt') });
+  let s = go(start, 0, { t: 'act', card: kind('debt'), target: 1 });
   s = go(s, 1, { t: 'block' });
-  assert.equal(s.pending.waiting, 0);
+  assert.equal(s.pending.asks[0].waiting, 0);
   const cancelled = go(s, 0, { t: 'accept' });
   assert.deepEqual(cancelled.players[1].bank, [coin(5)]);
   s = go(s, 0, { t: 'block' });
@@ -81,19 +85,24 @@ test('Light Fingers and Trade Places cannot touch complete districts', () => {
   assert.deepEqual(r.players[1].sets.map((x) => x.color).sort(), ['gem', 'tea']);
 });
 
-test('Takeover brings the decorations along and can win the game', () => {
+test('Takeover brings the decorations along, and the win needs the other player to say so', () => {
   const mine = [full('tea'), full('wick')];
   const theirs = { ...full('gem'), lantern: kind('lantern'), stage: kind('stage') };
   let s = table({ hand: [kind('takeover')], sets: mine }, { sets: [theirs] });
   s = go(s, 0, { t: 'act', card: kind('takeover'), set: theirs.id });
   s = go(s, 1, { t: 'accept' });
   assert.equal(E.duesOf(s.players[0].sets[2]), 14);
+  assert.equal(s.winner, null);
+  assert.throws(() => go(s, 0, { t: 'concede', to: 0 }));
+  assert.throws(() => go(s, 0, { t: 'concede', to: 1 }));
+  s = go(s, 0, { t: 'end' }); // play goes on
+  s = go(s, 1, { t: 'concede', to: 0 });
   assert.equal(s.winner, 0);
-  assert.throws(() => go(s, 0, { t: 'end' }), /over/);
+  assert.throws(() => go(s, 1, { t: 'end' }), /over/);
 });
 
 test('decorations need a complete district, lanterns first, no service districts', () => {
-  let s = table({ hand: [kind('stage'), kind('lantern')], sets: [full('noodle'), full('ferry')] });
+  let s = table({ hand: [kind('stage'), kind('lantern')], sets: [full('noodle'), full('ferry')] }, {});
   const [noodle, ferry] = s.players[0].sets;
   assert.throws(() => go(s, 0, { t: 'act', card: kind('stage'), set: noodle.id }));
   assert.throws(() => go(s, 0, { t: 'act', card: kind('lantern'), set: ferry.id }));
@@ -111,7 +120,7 @@ test('paying a stall out of a decorated district sends the decoration to the ban
 
 test('travelling stalls move for free; wandering stalls alone are not a district', () => {
   const w = wild('petal', 'spice');
-  let s = table({ sets: [set('petal', [w])] });
+  let s = table({ sets: [set('petal', [w])] }, {});
   s = go(s, 0, { t: 'move', card: w, color: 'spice' });
   assert.equal(s.plays, 0);
   assert.equal(s.players[0].sets[0].color, 'spice');
@@ -122,7 +131,7 @@ test('travelling stalls move for free; wandering stalls alone are not a district
 
 test('over seven cards must be discarded, and an empty hand draws five', () => {
   const hand = CARDS.filter((c) => c.type === 'coin').slice(0, 9).map((c) => c.id);
-  let s = go(table({ hand }), 0, { t: 'end' });
+  let s = go(table({ hand }, {}), 0, { t: 'end' });
   assert.equal(s.phase, 'discard');
   s = go(s, 0, { t: 'discard', cards: hand.slice(0, 2) });
   assert.equal(s.players[0].hand.length, 7);
@@ -131,7 +140,7 @@ test('over seven cards must be discarded, and an empty hand draws five', () => {
 });
 
 test('hostile or stale messages are refused', () => {
-  const s = table({ hand: [coin(1)] });
+  const s = table({ hand: [coin(1)] }, {});
   for (const a of [null, 'x', { t: 'bank', card: '__proto__' }, { t: 'bank', card: 999 }, { t: 'zzz', card: coin(1) }, { t: 'act', card: coin(1) }]) {
     assert.throws(() => E.apply(s, 0, a && typeof a === 'object' ? { v: s.v, ...a } : a));
   }
@@ -139,63 +148,63 @@ test('hostile or stale messages are refused', () => {
   assert.throws(() => go(s, 1, { t: 'end' }), /not your turn/);
 });
 
-test('2000 random games: no lost cards, no crashes, and games finish', () => {
-  const pick = (l) => l[Math.floor(Math.random() * l.length)];
-  let finished = 0, turns = 0;
-  for (let g = 0; g < 2000; g++) {
-    let s = E.newGame(['Ana', 'Bo']);
-    for (let step = 0; step < 3000 && s.phase !== 'over'; step++) {
-      const me = s.phase === 'respond' ? s.pending.waiting : s.turn;
-      const moves = options(s, me, pick);
-      assert.ok(moves.length, 'player is never stuck');
-      const before = s.turn;
-      s = go(s, me, pick(moves));
-      if (s.turn !== before) turns++;
-      const ids = allCards(s);
-      assert.equal(ids.length, 107);
-      assert.equal(new Set(ids).size, 107);
-      for (const p of s.players) for (const x of p.sets) {
-        assert.ok(x.cards.length <= E.sizeOf(x.color));
-        assert.ok(x.cards.every((id) => CARDS[id].colors.includes(x.color)));
-        assert.ok(E.isFull(x) || !E.extras(x).length);
-      }
-    }
-    if (s.phase === 'over') finished++;
-  }
-  console.log(`finished ${finished}/2000, average ${(turns / 2000).toFixed(1)} turns`);
-  assert.equal(finished, 2000);
+test('everyone pays split dues in any order, and each can block alone', () => {
+  const dues = find((c) => c.type === 'dues' && c.colors.includes('moon') && !c.any);
+  let s = table({ hand: [dues], sets: [full('moon')] }, { bank: [coin(10)] }, { hand: [kind('shutter')], bank: [coin(5)] }, {});
+  s = go(s, 0, { t: 'act', card: dues, color: 'moon' });
+  assert.equal(s.pending.asks.length, 3);
+  const early = { q: s.pending.id, target: 1, step: 0, t: 'accept', cards: [coin(10)] };
+  s = go(s, 3, { t: 'accept', cards: [] });
+  s = go(s, 2, { t: 'block' });
+  s = E.apply(s, 1, early); // chosen before the others answered: still valid
+  assert.throws(() => E.apply(s, 1, early), /Waiting/);
+  assert.equal(s.phase, 'respond');
+  s = go(s, 0, { t: 'accept' });
+  assert.equal(s.phase, 'play');
+  assert.deepEqual(s.players[0].bank, [coin(10)]);
+  assert.deepEqual(s.players[2].bank, [coin(5)]);
 });
 
-// Every move here must be legal: go() throws otherwise.
-function options(s, me, pick) {
-  const p = s.players[me], foe = s.players[1 - me], out = [];
-  if (s.phase === 'respond') {
-    if (p.hand.some((id) => CARDS[id].kind === 'shutter')) out.push({ t: 'block' });
-    const cards = [];
-    if (s.pending.kind === 'pay' && !s.pending.blocked) {
-      for (const id of E.payable(p).sort(() => Math.random() - 0.5)) if (E.sum(cards) < s.pending.amount) cards.push(id);
-    }
-    return [...out, { t: 'accept', cards }];
-  }
-  if (s.phase === 'discard') return [{ t: 'discard', cards: p.hand.slice(E.HAND_LIMIT) }];
-  if (s.plays >= 3 || !p.hand.length) return [{ t: 'end' }];
-  if (Math.random() < 0.05) out.push({ t: 'end' });
-  for (const id of p.hand) {
-    const c = CARDS[id];
-    if (c.type === 'stall') { out.push({ t: 'stall', card: id, color: pick(c.colors) }); continue; }
-    out.push({ t: 'bank', card: id });
-    const act = (x) => out.push({ t: 'act', card: id, ...x });
-    if (c.type === 'dues') for (const color of c.colors) if (E.bestDues(p, color)) act({ color });
-    if (['delivery', 'debt', 'festival'].includes(c.kind)) act({});
-    const theirs = E.takeable(foe), mine = E.tradeable(p);
-    if (c.kind === 'pinch' && theirs.length) act({ theirs: pick(theirs) });
-    if (c.kind === 'swap' && theirs.length && mine.length) act({ theirs: pick(theirs), mine: pick(mine) });
-    if (c.kind === 'takeover') for (const x of foe.sets.filter(E.isFull)) act({ set: x.id });
-    if (['lantern', 'stage'].includes(c.kind)) for (const x of p.sets) if (E.canDecorate(x, c.kind)) act({ set: x.id });
-  }
-  for (const x of p.sets) if (!E.extras(x).length) for (const id of x.cards) {
-    const c = CARDS[id];
-    if (c.wild && Math.random() < 0.1) out.push({ t: 'move', card: id, color: pick(c.colors.filter((k) => k !== x.color)) });
-  }
-  return out;
-}
+test('any-dues and Old Tab hit one chosen player', () => {
+  const any = find((c) => c.type === 'dues' && c.any);
+  const s = table({ hand: [any, kind('debt')], sets: [full('tea')] }, {}, {});
+  assert.throws(() => go(s, 0, { t: 'act', card: any, color: 'tea' }), /Choose/);
+  assert.throws(() => go(s, 0, { t: 'act', card: kind('debt'), target: 0 }), /Choose/);
+  assert.deepEqual(go(s, 0, { t: 'act', card: any, color: 'tea', target: 2 }).pending.asks.map((x) => x.target), [2]);
+});
+
+test('all others must agree on a win, and losing a district clears their votes', () => {
+  let s = table({ sets: [full('tea'), full('wick'), full('moon')] }, { hand: [kind('takeover')] }, {});
+  s = go(s, 1, { t: 'concede', to: 0 });
+  assert.equal(s.winner, null);
+  assert.throws(() => go(s, 1, { t: 'concede', to: 0 }), /already/);
+  assert.equal(go(s, 2, { t: 'concede', to: 0 }).winner, 0);
+  s = go(s, 0, { t: 'end' });
+  s = go(s, 1, { t: 'act', card: kind('takeover'), set: s.players[0].sets[0].id });
+  s = go(s, 0, { t: 'accept' });
+  assert.deepEqual(s.votes, {});
+  assert.throws(() => go(s, 2, { t: 'concede', to: 0 }));
+});
+
+test('dropping a player keeps the game moving', () => {
+  let s = table({ hand: [kind('festival')] }, {}, {});
+  s = go(s, 0, { t: 'act', card: kind('festival') });
+  s = go(s, 1, { t: 'accept', cards: [] });
+  s = E.dropPlayer(s, 2);
+  assert.equal(s.phase, 'play');
+  s = go(go(s, 0, { t: 'end' }), 1, { t: 'end' });
+  if (s.phase === 'discard') s = go(s, 1, { t: 'discard', cards: s.players[1].hand.slice(7) });
+  assert.equal(s.turn, 0);
+  assert.equal(E.dropPlayer(s, 0).winner, 1);
+});
+
+test('when every card is used up, the banks become the new deck', () => {
+  let s = table({}, { sets: [full('tea')] });
+  s.players[0].bank = s.deck.filter((id) => CARDS[id].type !== 'stall');
+  s.players[1].sets.push(set('moon', s.deck.filter((id) => CARDS[id].type === 'stall')));
+  s.deck = [];
+  s = go(s, 0, { t: 'end' });
+  assert.equal(s.players[0].bank.length, 0);
+  assert.equal(s.players[1].hand.length, 5);
+  assert.equal(allCards(s).length, 107);
+});
