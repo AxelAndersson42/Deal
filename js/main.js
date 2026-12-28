@@ -14,7 +14,6 @@ let net = { status: 'idle' };
 let sheet = null;     // function that draws the open sheet, or null
 let keepSheet = false; // the open sheet stays when the game moves on (menu, log)
 let picks = { key: '', ids: new Set() }; // cards ticked in the pay or discard sheet
-let winSeen = new Set(); // players whose three districts I have been asked about
 let peeking = false;  // a required sheet was put aside to look at the table
 let toastTimer;
 
@@ -36,7 +35,6 @@ function start(as, opts) {
   role = as;
   view = null;
   lobbyNames = [];
-  winSeen = new Set();
   sheet = null;
   tab.set(as);
   session = (as === 'host' ? hostGame : joinGame)({ ...opts, on: onNet });
@@ -55,10 +53,9 @@ function onNet(e) {
   if (e.lobby) { lobbyNames = e.lobby; view = null; }
   if (e.view) {
     online = e.online;
-    if (!view || view.v !== e.view.v) { if (!keepSheet) sheet = null; peeking = false; }
+    if (!view || view.v !== e.view.v) { if (!keepSheet || e.view.phase === 'over') sheet = null; peeking = false; }
     if (needsMe(e.view) && document.hidden) document.title = '● Your move: Lantern Row';
     view = e.view;
-    for (const i of winSeen) if (!E.canWin(view, i)) winSeen.delete(i);
   }
   render();
 }
@@ -182,8 +179,8 @@ function lobby() {
 function rules() {
   return h('details', { class: 'rules' }, h('summary', {}, 'How to play'),
     h('ul', {}, [
-      'Complete three districts, and the others can say that you have won. Two complete sets of the same district both count.',
-      'You win when every other player has said so. Until then play goes on, and if you lose a district their votes are cleared.',
+      'Get three complete districts, and wait for the others to notice. Two complete sets of the same district both count.',
+      'If you see that someone has three, press Won? next to their name. The game never points it out. They win when every other player has said so. If they drop below three first, everyone has to say it again.',
       'You draw 2 cards at the start of your turn, or 5 if your hand is empty.',
       'Play up to 3 cards: open a stall, put a card in your bank, or play it for its effect.',
       'Festival Night and two-district dues cards hit everyone. Collect Any Dues and Old Tab hit one player you choose.',
@@ -230,20 +227,21 @@ function side(i) {
       h('h2', {}, mine ? 'You' : p.name),
       !mine && h('span', { class: `stat${online[i] === false ? ' away' : ''}` }, online[i] === false ? 'Offline' : plural(p.handCount, 'card')),
       h('button', { type: 'button', class: 'stat bank', onclick: () => open(() => bankSheet(p, mine, bank)) }, icon('coin'), `Bank ${E.sum(p.bank)}`),
-      h('span', { class: 'goal', role: 'img', 'aria-label': `${E.fullCount(p)} of 3 districts complete` },
+      !mine && view.phase !== 'over' && h('button', { type: 'button', class: 'claim', onclick: () => open(() => claimSheet(i), true) }, 'Won?'),
+      mine && h('span', { class: 'goal', role: 'img', 'aria-label': `${E.fullCount(p)} of 3 districts complete` },
         [0, 1, 2].map((i) => h('i', { class: i < E.fullCount(p) ? 'lit' : '' })))),
-    winBar(i, mine),
     h('div', { class: 'sets' }, p.sets.length ? p.sets.map((s) => setEl(s, mine)) : h('p', { class: 'none' }, mine ? 'Your stalls will appear here.' : 'No stalls yet.')));
 }
 
-// Shown on anyone with three complete districts.
-function winBar(i, mine) {
-  if (view.phase === 'over' || !E.canWin(view, i)) return null;
-  const votes = E.votesFor(view, i);
-  const missing = E.others(view, i).filter((x) => !votes.includes(x));
-  if (mine) return h('p', { class: 'winbar' }, `Three districts! You win when ${listNames(missing)} ${missing.length > 1 ? 'agree' : 'agrees'}.`);
-  if (votes.includes(view.me)) return h('p', { class: 'winbar' }, `You said ${nameOf(i)} won. Waiting for ${listNames(missing)}.`);
-  return h('div', { class: 'winbar' }, btn(`Say ${nameOf(i)} won`, () => send({ t: 'concede', to: i }), 'primary'));
+// Always offered for every opponent, so it gives nothing away.
+function claimSheet(i) {
+  if (view.phase === 'over' || view.players[i].out) return [h('h2', {}, `${nameOf(i)} is no longer playing`)];
+  if (E.votesFor(view, i).includes(view.me)) {
+    return [h('h2', {}, `You said ${nameOf(i)} has won`), h('p', {}, 'The game ends when every other player has said so too.')];
+  }
+  return [h('h2', {}, `Has ${nameOf(i)} won?`),
+    h('p', {}, `Say so if you have noticed that ${nameOf(i)} has three complete districts.`),
+    btn(`Say ${nameOf(i)} won`, () => send({ t: 'concede', to: i }), 'primary')];
 }
 
 function setEl(s, mine) {
@@ -285,11 +283,6 @@ function close() { sheet = null; render(); }
 
 function drawSheet(need) {
   if (sheet) return frame(sheet(), close);
-  const champ = view.phase === 'over' ? undefined : rivals().find((i) => E.canWin(view, i) && !winSeen.has(i) && !E.votesFor(view, i).includes(view.me));
-  if (champ != null) {
-    const later = () => { winSeen.add(champ); render(); };
-    return frame(winSheet(champ), later, 'Keep playing');
-  }
   if (peeking) return null;
   const aside = () => { peeking = true; render(); };
   if (view.phase === 'over') return frame(overSheet(), aside);
@@ -297,12 +290,6 @@ function drawSheet(need) {
   if (need === 'discard') return frame(discardSheet(), aside, 'See table');
   return null;
 }
-
-const winSheet = (i) => [h('h2', {}, `${nameOf(i)} has three complete districts`),
-  h('p', {}, rivals().length > 1 ? `${nameOf(i)} wins when everyone else says so. You can also keep playing and try to break them up.`
-    : `Say that ${nameOf(i)} won, or keep playing and try to break them up.`),
-  h('p', { class: 'fine' }, 'If you keep playing, you can still say it later on their part of the table.'),
-  btn(`Say ${nameOf(i)} won`, () => send({ t: 'concede', to: i }), 'primary')];
 
 function frame(kids, onclose, closeLabel = 'Close') {
   return h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget) onclose(); } },

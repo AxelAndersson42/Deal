@@ -1,8 +1,8 @@
 # Lantern Row
 
 A property-collecting card game for 2 to 5 players, each on their own device. Open stalls, collect
-dues, and complete three districts of the night market. You win when all the others say you have; until
-then play goes on. It is an original game with its own theme,
+dues, and complete three districts of the night market. You win when all the others have noticed
+and said so; until then play goes on. It is an original game with its own theme,
 cards, art and deck balance, in the style of quick set-collecting deal games.
 
 ## Put it online with GitHub Pages
@@ -30,6 +30,9 @@ the link or enter the code, and the creator starts the game when everyone is the
   tools. Play with people you trust.
 
 ## Development
+
+When you publish a change, raise every `v=` number in `index.html`. Browsers keep files for a while, and
+this stops them from mixing old and new ones.
 
 ```
 python -m http.server 8123   # then open http://localhost:8123 in several tabs

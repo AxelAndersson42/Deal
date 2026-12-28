@@ -7,11 +7,19 @@
   <meta name="description" content="Open stalls, collect dues and complete three districts of the night market. A free card game for 2 to 5 players, each on their own device.">
   <meta name="theme-color" content="#10292d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
+  <!-- Raise every v= number here when publishing a change, so browsers never mix old and new files. -->
+  <script type="importmap">
+  { "imports": {
+    "./js/engine.js": "./js/engine.js?v=3",
+    "./js/net.js": "./js/net.js?v=3",
+    "./js/cards.js": "./js/cards.js?v=3"
+  } }
+  </script>
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <div id="app"><noscript>Lantern Row needs JavaScript.</noscript></div>
   <script src="vendor/peerjs.min.js"></script>
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

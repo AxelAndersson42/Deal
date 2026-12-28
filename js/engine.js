@@ -124,6 +124,7 @@ const nextPlayer = (s, i) => {
   return i;
 };
 // Three complete districts let the others say that you won. Until all do, play goes on.
+// Nobody is told about it or about the votes: the players have to notice for themselves.
 export const canWin = (s, i) => !s.players[i].out && fullCount(s.players[i]) >= SETS_TO_WIN;
 export const votesFor = (s, i) => s.votes[i] ?? [];
 // The part of a played card that player `me` has to answer now.
@@ -131,9 +132,10 @@ export const askOf = (s, me) => s.pending?.asks.find((x) => !x.done && x.waiting
 
 // What player `me` is allowed to see.
 export function viewFor(s, me) {
-  const { deck, players, ...open } = s;
+  const { deck, players, votes, ...open } = s;
   return structuredClone({
     ...open, me, deckCount: deck.length,
+    votes: Object.fromEntries(Object.entries(votes).filter(([, by]) => by.includes(me)).map(([to]) => [to, [me]])),
     players: players.map((p, i) => ({ ...p, hand: i === me ? p.hand : null, handCount: p.hand.length })),
   });
 }
@@ -213,10 +215,9 @@ function transfer(s, from, to, ids) {
   }
 }
 
-function checkWin(s, before) {
+function checkWin(s) {
   s.players.forEach((p, i) => {
     if (!canWin(s, i)) { delete s.votes[i]; return; }
-    if (before && !canWin(before, i)) say(s, `${p.name} has ${SETS_TO_WIN} complete districts!`);
     if (s.phase !== 'over' && others(s, i).every((x) => votesFor(s, i).includes(x))) finish(s, i, `Everyone agrees: ${p.name} wins!`);
   });
 }
@@ -243,16 +244,15 @@ export function apply(state, me, a) {
     if (s.phase === 'discard') discardDown(s, me, a);
     else takeTurn(s, me, a);
   }
-  checkWin(s, state);
+  checkWin(s);
   s.v++;
   return s;
 }
 
 function concede(s, me, a) {
-  if (!Number.isInteger(a.to) || !others(s, me).includes(a.to) || !canWin(s, a.to)) fail("They don't have three complete districts.");
+  if (!Number.isInteger(a.to) || !others(s, me).includes(a.to) || !canWin(s, a.to)) fail('That player does not have three complete districts.');
   if (votesFor(s, a.to).includes(me)) fail('You already said that.');
   s.votes[a.to] = [...votesFor(s, a.to), me];
-  say(s, `${s.players[me].name} says ${s.players[a.to].name} has won.`);
 }
 
 // Take a player who left out of the game. Their cards go to the discard pile.
@@ -273,7 +273,7 @@ export function dropPlayer(state, i) {
     for (const x of s.pending.asks) if (x.target === i) x.done = true;
     settle(s);
   }
-  checkWin(s, s);
+  checkWin(s);
   s.v++;
   return s;
 }

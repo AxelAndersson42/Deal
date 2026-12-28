@@ -110,7 +110,7 @@ button.card { transition: transform .12s; }
 .rivals { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .many .rivals .sets { min-height: 0; }
 .away { color: #ffa88f; font-weight: 600; }
-.winbar { margin-top: 8px; color: var(--lamp); font-weight: 600; font-size: .92rem; }
+.claim { margin-left: auto; background: none; border: 1px solid var(--line); border-radius: 18px; min-height: 36px; padding: 0 12px; color: var(--soft); font-size: .88rem; white-space: nowrap; }
 .joined { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .joined li { background: var(--ink-3); border-radius: 18px; padding: 5px 14px; font-weight: 600; }
 

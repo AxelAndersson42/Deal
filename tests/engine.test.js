@@ -208,3 +208,16 @@ test('when every card is used up, the banks become the new deck', () => {
   assert.equal(s.players[1].hand.length, 5);
   assert.equal(allCards(s).length, 107);
 });
+
+test('nobody is told about three districts or about votes', () => {
+  let s = table({ hand: [stall('wick', 1)], sets: [full('tea'), full('moon'), set('wick', [stall('wick')])] }, {}, {});
+  s = go(s, 0, { t: 'stall', card: stall('wick', 1), color: 'wick' });
+  assert.ok(E.canWin(s, 0));
+  const before = s.log.length;
+  assert.doesNotMatch(s.log.join(), /complete|won/);
+  s = go(s, 1, { t: 'concede', to: 0 });
+  assert.equal(s.log.length, before);
+  assert.deepEqual(E.viewFor(s, 0).votes, {});
+  assert.deepEqual(E.viewFor(s, 1).votes, { 0: [1] });
+  assert.deepEqual(E.viewFor(s, 2).votes, {});
+});
